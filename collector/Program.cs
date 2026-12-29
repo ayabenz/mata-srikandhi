@@ -63,12 +63,12 @@ sealed class TargetCollector(string store,string server,string host,int port,str
   }catch(Exception ex)when(ex is not OperationCanceledException) {
    var code=SqlDiagnostics.Classify(ex);
    try{await SaveHealth(code,null,null,null,null,SqlDiagnostics.Guidance(code),ct);}catch(Exception collectorError){log.LogError(collectorError,"Cannot persist health failure");}
-   log.LogWarning("SQL Server poll failed for target {Server}: {Code} ({Type})",server,code,ex.GetType().Name);
+   log.LogWarning("SQL Server poll failed for target {Server}: {Code} ({Type}) SQL error {SqlErrorNumber}",server,code,ex.GetType().Name,SqlDiagnostics.SqlErrorNumber(ex));
   }
  }
  async Task Safely(string component,Func<Task> action,CancellationToken ct) {
   try{await action();}catch(Exception ex)when(ex is not OperationCanceledException){
-   log.LogWarning("Collection failed for {Server}, {Component}: {Type}",server,component,ex.GetType().Name);
+   log.LogWarning("Collection failed for {Server}, {Component}: {Type}, SQL error {SqlErrorNumber}",server,component,ex.GetType().Name,SqlDiagnostics.SqlErrorNumber(ex));
    try{
     await using var c=new NpgsqlConnection(store);await c.OpenAsync(ct);
     await using var q=new NpgsqlCommand("INSERT INTO collector_events(server_name,component,message) VALUES (@s,@c,@m)",c);

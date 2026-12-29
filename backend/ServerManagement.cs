@@ -66,12 +66,12 @@ public static class ServerManagement {
    } catch(Exception ex)when(ex is SqlException or InvalidOperationException) {
     var code=SqlDiagnostics.Classify(ex);
     if(code=="collection_error" && ex is SqlException s && (s.Number==229||s.Number==297||s.Number==300))code="permission_denied";
-    return Results.Ok(new{success=false,connected=true,code,message=SqlDiagnostics.Guidance(code),latencyMs=Math.Round(timer.Elapsed.TotalMilliseconds,1)});
+    return Results.Ok(new{success=false,connected=true,stage="health_query",code,sqlErrorNumber=SqlDiagnostics.SqlErrorNumber(ex),message=SqlDiagnostics.Guidance(code),latencyMs=Math.Round(timer.Elapsed.TotalMilliseconds,1)});
    }
-   return Results.Ok(new{success=true,connected=true,code="online",message="Connection and health query succeeded. SQL Agent access is checked separately by the collector.",latencyMs=Math.Round(timer.Elapsed.TotalMilliseconds,1)});
+   return Results.Ok(new{success=true,connected=true,stage="completed",code="online",sqlErrorNumber=(int?)null,message="Connection and health query succeeded. SQL Agent access is checked separately by the collector.",latencyMs=Math.Round(timer.Elapsed.TotalMilliseconds,1)});
   } catch(Exception ex)when(ex is not OperationCanceledException || !ct.IsCancellationRequested){
    var code=SqlDiagnostics.Classify(ex);
-   return Results.Ok(new{success=false,connected=false,code,message=SqlDiagnostics.Guidance(code)});
+   return Results.Ok(new{success=false,connected=false,stage="sql_connection",code,sqlErrorNumber=SqlDiagnostics.SqlErrorNumber(ex),message=SqlDiagnostics.Guidance(code)});
   }
  }
  public static void Map(WebApplication app) {

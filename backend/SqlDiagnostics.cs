@@ -1,7 +1,6 @@
 using Microsoft.Data.SqlClient;
 using System.Security.Authentication;
 using System.Net.Sockets;
-using System.ComponentModel;
 
 public static class SqlDiagnostics {
  public static string Classify(Exception e) {
@@ -17,6 +16,12 @@ public static class SqlDiagnostics {
    if(current is SocketException||current is TimeoutException) return "connection_failed";
   }
   return "collection_error";
+ }
+ public static int? SqlErrorNumber(Exception exception) {
+  for(Exception? current=exception;current!=null;current=current.InnerException) {
+   if(current is SqlException sql)return sql.Number;
+  }
+  return null;
  }
  public static string Guidance(string code)=>code switch {
   "authentication_failed"=>"Check SQL login and password.",
