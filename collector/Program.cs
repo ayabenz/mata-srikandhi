@@ -114,8 +114,8 @@ sealed class TargetCollector(string store,string server,string host,int port,str
   foreach(var x in rows){
    await using var cmd=new NpgsqlCommand("INSERT INTO job_snapshots(server_name,job_id,job_name,enabled,status,started_at,stopped_at,last_run_outcome,current_step) VALUES (@srv,@id,@name,@enabled,@status,@start,@stop,@outcome,@step)",c);
    cmd.Parameters.AddWithValue("srv",server);cmd.Parameters.AddWithValue("id",x.id);cmd.Parameters.AddWithValue("name",x.name);cmd.Parameters.AddWithValue("enabled",x.enabled);cmd.Parameters.AddWithValue("status",x.status);
-   cmd.Parameters.AddWithValue("start",x.start.HasValue?DateTime.SpecifyKind(x.start.Value,DateTimeKind.Utc):DBNull.Value);
-   cmd.Parameters.AddWithValue("stop",x.stop.HasValue?DateTime.SpecifyKind(x.stop.Value,DateTimeKind.Utc):DBNull.Value);
+   cmd.Parameters.AddWithValue("start",x.start.HasValue?(object)DateTime.SpecifyKind(x.start.Value,DateTimeKind.Utc):DBNull.Value);
+   cmd.Parameters.AddWithValue("stop",x.stop.HasValue?(object)DateTime.SpecifyKind(x.stop.Value,DateTimeKind.Utc):DBNull.Value);
    cmd.Parameters.AddWithValue("outcome",(object?)x.outcome??DBNull.Value);cmd.Parameters.AddWithValue("step",(object?)x.step??DBNull.Value);
    await cmd.ExecuteNonQueryAsync(ct);
   }
