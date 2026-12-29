@@ -3,7 +3,21 @@ var builder = WebApplication.CreateBuilder(args);
 var cs = builder.Configuration.GetConnectionString("Monitoring") ?? throw new InvalidOperationException("Monitoring storage missing");
 builder.Services.AddSingleton(NpgsqlDataSource.Create(cs));
 var app = builder.Build();
-await ServerManagement.Init(app.Services.GetRequiredService<NpgsqlDataSource>());
+// PostgreSQL can briefly refuse connections during container/database initialization.
+// Retry only startup initialization; do not crash-loop on a transient dependency race.
+var monitoringDb=app.Services.GetRequiredService<NpgsqlDataSource>();
+for(var attempt=1; ;attempt++){
+ try {
+  await ServerManagement.Init(monitoringDb);
+  break;
+ } catch (Npgsql.NpgsqlException ex) when (attempt<20) {
+  app.Logger.LogWarning("PostgreSQL not ready (startup attempt {Attempt}/20): {ExceptionType}",attempt,ex.GetType().Name);
+  await Task.Delay(TimeSpan.FromSeconds(Math.Min(attempt*2,10)));
+ } catch (System.Net.Sockets.SocketException) when (attempt<20) {
+  app.Logger.LogWarning("PostgreSQL socket not ready (startup attempt {Attempt}/20)",attempt);
+  await Task.Delay(TimeSpan.FromSeconds(Math.Min(attempt*2,10)));
+ }
+}
 ServerManagement.Map(app);
 app.MapGet("/api/health", () => Results.Ok(new { status = "up", utc = DateTimeOffset.UtcNow }));
 app.MapGet("/api/overview", async (NpgsqlDataSource db, CancellationToken ct) => {
