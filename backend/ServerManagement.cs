@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using Microsoft.Data.SqlClient;
+using System.Diagnostics;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -20,6 +22,13 @@ public static class ServerManagement {
   if(key.Length!=32)throw new InvalidOperationException("MONITOR_ENCRYPTION_KEY must contain 32 bytes");
   return key;
  }
+ static string Decrypt(string encoded) {
+  var bytes=Convert.FromBase64String(encoded);
+  if(bytes.Length<28) throw new CryptographicException("Invalid encrypted credentials");
+  var plain=new byte[bytes.Length-28];
+  using(var aes=new AesGcm(Key(),16)) aes.Decrypt(bytes.AsSpan(0,12),bytes.AsSpan(28),bytes.AsSpan(12,16),plain);
+  return System.Text.Encoding.UTF8.GetString(plain);
+ }
  static string Encrypt(string plain) {
   var nonce=RandomNumberGenerator.GetBytes(12);var data=System.Text.Encoding.UTF8.GetBytes(plain);
   var cipher=new byte[data.Length];var tag=new byte[16];
@@ -27,7 +36,46 @@ public static class ServerManagement {
   return Convert.ToBase64String(nonce.Concat(tag).Concat(cipher).ToArray());
  }
  static bool Valid(TargetRequest t)=>!string.IsNullOrWhiteSpace(t.Name)&&t.Name.Length<=120&&!string.IsNullOrWhiteSpace(t.Host)&&t.Host.Length<=253&&!t.Host.Any(char.IsWhiteSpace)&&!string.IsNullOrWhiteSpace(t.Username)&&t.Username.Length<=128&&t.Port>=1&&t.Port<=65535&&t.IntervalSeconds>=5&&t.IntervalSeconds<=300;
+ public record TestRequest(string Host,int Port,string Username,string? Password,bool Encrypt,bool TrustCertificate,Guid? ServerId);
+ static async Task<IResult> TestConnection(TestRequest target,NpgsqlDataSource db,CancellationToken ct) {
+  if(string.IsNullOrWhiteSpace(target.Host)||target.Host.Length>253||target.Host.Any(char.IsWhiteSpace)||target.Port is <1 or >65535||string.IsNullOrWhiteSpace(target.Username))return Results.BadRequest(new{code="invalid_configuration",message="Invalid hostname, port, or username"});
+  string? password=target.Password;
+  if(string.IsNullOrEmpty(password)&&target.ServerId.HasValue){
+   await using var pg=await db.OpenConnectionAsync(ct);
+   await using var lookup=new NpgsqlCommand("SELECT password_cipher FROM monitored_servers WHERE id=@id",pg);
+   lookup.Parameters.AddWithValue("id",target.ServerId.Value);
+   var encrypted=await lookup.ExecuteScalarAsync(ct) as string;
+   if(encrypted==null)return Results.NotFound(new{code="not_found"});
+   password=Decrypt(encrypted);
+  }
+  if(string.IsNullOrEmpty(password))return Results.BadRequest(new{code="missing_password",message="Enter a password or select an existing server"});
+  var connection=new SqlConnectionStringBuilder {
+   DataSource=$"tcp:{target.Host},{target.Port}",InitialCatalog="master",
+   UserID=target.Username,Password=password,Encrypt=target.Encrypt,TrustServerCertificate=target.TrustCertificate,
+   ConnectTimeout=5,ApplicationName="MataSrikandhi-ConnectionTest",Pooling=false
+  };
+  var timer=Stopwatch.StartNew();
+  try {
+   await using var sql=new SqlConnection(connection.ConnectionString);
+   using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+   deadline.CancelAfter(TimeSpan.FromSeconds(12));
+   await sql.OpenAsync(deadline.Token);timer.Stop();
+   try {
+    await using var cmd=new SqlCommand("SELECT COUNT(*) FROM sys.dm_exec_requests WHERE session_id>50",sql){CommandTimeout=5};
+    _=await cmd.ExecuteScalarAsync(deadline.Token);
+   } catch(Exception ex)when(ex is SqlException or InvalidOperationException) {
+    var code=SqlDiagnostics.Classify(ex);
+    if(code=="collection_error" && ex is SqlException s && (s.Number==229||s.Number==297||s.Number==300))code="permission_denied";
+    return Results.Ok(new{success=false,connected=true,code,message=SqlDiagnostics.Guidance(code),latencyMs=Math.Round(timer.Elapsed.TotalMilliseconds,1)});
+   }
+   return Results.Ok(new{success=true,connected=true,code="online",message="Connection and health query succeeded. SQL Agent access is checked separately by the collector.",latencyMs=Math.Round(timer.Elapsed.TotalMilliseconds,1)});
+  } catch(Exception ex)when(ex is not OperationCanceledException || !ct.IsCancellationRequested){
+   var code=SqlDiagnostics.Classify(ex);
+   return Results.Ok(new{success=false,connected=false,code,message=SqlDiagnostics.Guidance(code)});
+  }
+ }
  public static void Map(WebApplication app) {
+  app.MapPost("/api/servers/test",TestConnection);
   app.MapGet("/api/servers",async(NpgsqlDataSource db,CancellationToken ct)=>{
    var list=new List<object>();await using var c=await db.OpenConnectionAsync(ct);
    await using var cmd=new NpgsqlCommand(@"SELECT id,name,host,port,username,encrypt_connection,trust_certificate,enabled,interval_seconds,updated_at FROM monitored_servers ORDER BY name",c);
@@ -70,10 +118,11 @@ public static class ServerManagement {
     FROM monitored_servers s LEFT JOIN LATERAL (SELECT * FROM health_samples h WHERE h.server_name=s.id::text ORDER BY sampled_at DESC LIMIT 1) h ON true ORDER BY s.name",c);
    await using var r=await cmd.ExecuteReaderAsync(ct);
    while(await r.ReadAsync(ct)){var sample=r.IsDBNull(4)?(DateTime?)null:r.GetDateTime(4);
-    list.Add(new{id=r.GetGuid(0),name=r.GetString(1),host=r.GetString(2),enabled=r.GetBoolean(3),sampledAt=sample,status=r.IsDBNull(5)?"pending":r.GetString(5),
+    var code=!r.GetBoolean(3)?"disabled":!sample.HasValue?"pending":DateTime.UtcNow-sample.Value>TimeSpan.FromMinutes(2)?"stale":r.GetString(5)=="online"?"online":r.GetString(5)=="offline"?"connection_failed":r.GetString(5);
+    list.Add(new{id=r.GetGuid(0),name=r.GetString(1),host=r.GetString(2),enabled=r.GetBoolean(3),sampledAt=sample,status=code,
      connected=sample.HasValue&&DateTime.UtcNow-sample.Value<TimeSpan.FromMinutes(2)&&!r.IsDBNull(5)&&r.GetString(5)=="online",
      latencyMs=r.IsDBNull(6)?(double?)null:r.GetDouble(6),databaseCount=r.IsDBNull(7)?(int?)null:r.GetInt32(7),
-     activeRequests=r.IsDBNull(8)?(int?)null:r.GetInt32(8),blockedRequests=r.IsDBNull(9)?(int?)null:r.GetInt32(9),error=r.IsDBNull(10)?null:r.GetString(10)});
+     activeRequests=r.IsDBNull(8)?(int?)null:r.GetInt32(8),blockedRequests=r.IsDBNull(9)?(int?)null:r.GetInt32(9),error=code=="online"||code=="pending"||code=="disabled"?null:SqlDiagnostics.Guidance(code)});
    }return Results.Ok(list);
   });
  }

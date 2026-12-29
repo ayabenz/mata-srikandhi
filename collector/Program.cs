@@ -61,8 +61,9 @@ sealed class TargetCollector(string store,string server,string host,int port,str
    await Safely("blocking",()=>CollectBlocking(sql,ct),ct);
    await Safely("jobs",()=>CollectJobs(sql,ct),ct);
   }catch(Exception ex)when(ex is not OperationCanceledException) {
-   try{await SaveHealth("offline",null,null,null,null,ex.GetType().Name,ct);}catch(Exception collectorError){log.LogError(collectorError,"Cannot persist health failure");}
-   log.LogWarning("SQL Server poll failed for target {Server}: {Type}",server,ex.GetType().Name);
+   var code=SqlDiagnostics.Classify(ex);
+   try{await SaveHealth(code,null,null,null,null,SqlDiagnostics.Guidance(code),ct);}catch(Exception collectorError){log.LogError(collectorError,"Cannot persist health failure");}
+   log.LogWarning("SQL Server poll failed for target {Server}: {Code} ({Type})",server,code,ex.GetType().Name);
   }
  }
  async Task Safely(string component,Func<Task> action,CancellationToken ct) {
@@ -71,7 +72,7 @@ sealed class TargetCollector(string store,string server,string host,int port,str
    try{
     await using var c=new NpgsqlConnection(store);await c.OpenAsync(ct);
     await using var q=new NpgsqlCommand("INSERT INTO collector_events(server_name,component,message) VALUES (@s,@c,@m)",c);
-    q.Parameters.AddWithValue("s",server);q.Parameters.AddWithValue("c",component);q.Parameters.AddWithValue("m",ex.GetType().Name);
+    q.Parameters.AddWithValue("s",server);q.Parameters.AddWithValue("c",component);q.Parameters.AddWithValue("m",SqlDiagnostics.Classify(ex));
     await q.ExecuteNonQueryAsync(ct);
    }catch(Exception collectorError){log.LogError(collectorError,"Cannot persist collector event");}
   }
