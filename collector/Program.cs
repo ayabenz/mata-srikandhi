@@ -7,7 +7,6 @@ var builder=Host.CreateApplicationBuilder(args);
 builder.Services.AddHostedService<MonitoringWorker>();
 await builder.Build().RunAsync();
 sealed class MonitoringWorker(ILogger<MonitoringWorker> log):BackgroundService {
- string server="";
  readonly SemaphoreSlim gate=new(4);
  readonly Dictionary<Guid,DateTime> due=new();
  readonly byte[] key=Convert.FromBase64String(Environment.GetEnvironmentVariable("MONITOR_ENCRYPTION_KEY")??throw new InvalidOperationException("MONITOR_ENCRYPTION_KEY missing"));
@@ -53,7 +52,7 @@ sealed class MonitoringWorker(ILogger<MonitoringWorker> log):BackgroundService {
  }
 }
 sealed class TargetCollector(string store,string server,string host,int port,string username,string password,bool encrypt,bool trust,ILogger log){
- async Task Run(CancellationToken ct){
+ public async Task Run(CancellationToken ct){
   var b=new SqlConnectionStringBuilder{DataSource=$"tcp:{host},{port}",InitialCatalog="master",UserID=username,Password=password,Encrypt=encrypt,TrustServerCertificate=trust,ConnectTimeout=5,ApplicationName="MataSrikandhi-ReadOnly"};
   var sw=Stopwatch.StartNew();
   try {
