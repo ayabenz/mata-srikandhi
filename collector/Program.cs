@@ -14,7 +14,7 @@ sealed class MonitoringWorker(ILogger<MonitoringWorker> log):BackgroundService {
  protected override async Task ExecuteAsync(CancellationToken ct) {
   if(key.Length!=32)throw new InvalidOperationException("Encryption key must be 32 bytes");
   while(!ct.IsCancellationRequested) {
-   try {await PollAll(ct);} catch(OperationCanceledException)when(ct.IsCancellationRequested){break;} catch(Exception e){log.LogError(e,"Collector scheduling failed");}
+   try {await PollAll(ct);} catch(OperationCanceledException)when(ct.IsCancellationRequested){break;} catch(Exception collectorError){log.LogError(collectorError,"Collector scheduling failed");}
    try{await Task.Delay(TimeSpan.FromSeconds(2),ct);}catch(OperationCanceledException){break;}
   }
  }
@@ -61,7 +61,7 @@ sealed class TargetCollector(string store,string server,string host,int port,str
    await Safely("blocking",()=>CollectBlocking(sql,ct),ct);
    await Safely("jobs",()=>CollectJobs(sql,ct),ct);
   }catch(Exception ex)when(ex is not OperationCanceledException) {
-   try{await SaveHealth("offline",null,null,null,null,ex.GetType().Name,ct);}catch(Exception e){log.LogError(e,"Cannot persist health failure");}
+   try{await SaveHealth("offline",null,null,null,null,ex.GetType().Name,ct);}catch(Exception collectorError){log.LogError(collectorError,"Cannot persist health failure");}
    log.LogWarning("SQL Server poll failed for target {Server}: {Type}",server,ex.GetType().Name);
   }
  }
@@ -73,7 +73,7 @@ sealed class TargetCollector(string store,string server,string host,int port,str
     await using var q=new NpgsqlCommand("INSERT INTO collector_events(server_name,component,message) VALUES (@s,@c,@m)",c);
     q.Parameters.AddWithValue("s",server);q.Parameters.AddWithValue("c",component);q.Parameters.AddWithValue("m",ex.GetType().Name);
     await q.ExecuteNonQueryAsync(ct);
-   }catch(Exception e){log.LogError(e,"Cannot persist collector event");}
+   }catch(Exception collectorError){log.LogError(collectorError,"Cannot persist collector event");}
   }
  }
  static SqlCommand Query(SqlConnection sql,string text)=>new(text,sql){CommandTimeout=5};
