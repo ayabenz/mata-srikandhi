@@ -3,6 +3,8 @@ var builder = WebApplication.CreateBuilder(args);
 var cs = builder.Configuration.GetConnectionString("Monitoring") ?? throw new InvalidOperationException("Monitoring storage missing");
 builder.Services.AddSingleton(NpgsqlDataSource.Create(cs));
 var app = builder.Build();
+await ServerManagement.Init(app.Services.GetRequiredService<NpgsqlDataSource>());
+ServerManagement.Map(app);
 app.MapGet("/api/health", () => Results.Ok(new { status = "up", utc = DateTimeOffset.UtcNow }));
 app.MapGet("/api/overview", async (NpgsqlDataSource db, CancellationToken ct) => {
  await using var c = await db.OpenConnectionAsync(ct);

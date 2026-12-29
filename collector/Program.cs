@@ -7,18 +7,54 @@ var builder=Host.CreateApplicationBuilder(args);
 builder.Services.AddHostedService<MonitoringWorker>();
 await builder.Build().RunAsync();
 sealed class MonitoringWorker(ILogger<MonitoringWorker> log):BackgroundService {
- readonly string server=Environment.GetEnvironmentVariable("SQLSERVER_HOST")??throw new InvalidOperationException("SQLSERVER_HOST required");
+ string server="";
+ readonly SemaphoreSlim gate=new(4);
+ readonly Dictionary<Guid,DateTime> due=new();
+ readonly byte[] key=Convert.FromBase64String(Environment.GetEnvironmentVariable("MONITOR_ENCRYPTION_KEY")??throw new InvalidOperationException("MONITOR_ENCRYPTION_KEY missing"));
  readonly string store=Environment.GetEnvironmentVariable("ConnectionStrings__Monitoring")??throw new InvalidOperationException("Monitoring connection required");
  protected override async Task ExecuteAsync(CancellationToken ct) {
-  var interval=Math.Clamp(int.TryParse(Environment.GetEnvironmentVariable("MONITOR_INTERVAL_SECONDS"),out var s)?s:10,5,300);
+  if(key.Length!=32)throw new InvalidOperationException("Encryption key must be 32 bytes");
   while(!ct.IsCancellationRequested) {
-   try {await Poll(ct);} catch(OperationCanceledException)when(ct.IsCancellationRequested){break;} catch(Exception e){log.LogError(e,"Collector poll failed");}
-   try{await Task.Delay(TimeSpan.FromSeconds(interval),ct);}catch(OperationCanceledException){break;}
+   try {await PollAll(ct);} catch(OperationCanceledException)when(ct.IsCancellationRequested){break;} catch(Exception e){log.LogError(e,"Collector scheduling failed");}
+   try{await Task.Delay(TimeSpan.FromSeconds(2),ct);}catch(OperationCanceledException){break;}
   }
  }
- async Task Poll(CancellationToken ct) {
-  var tcp=int.TryParse(Environment.GetEnvironmentVariable("SQLSERVER_PORT"),out var p)?p:1433;
-  var b=new SqlConnectionStringBuilder{DataSource=$"tcp:{server},{tcp}",InitialCatalog="master",UserID=Environment.GetEnvironmentVariable("SQLSERVER_USER"),Password=Environment.GetEnvironmentVariable("SQLSERVER_PASSWORD"),Encrypt=bool.TryParse(Environment.GetEnvironmentVariable("SQLSERVER_ENCRYPT"),out var e)?e:true,TrustServerCertificate=bool.TryParse(Environment.GetEnvironmentVariable("SQLSERVER_TRUST_CERTIFICATE"),out var trust)&&trust,ConnectTimeout=5,ApplicationName="MataSrikandhi-ReadOnly"};
+ record Target(Guid Id,string Host,int Port,string Username,string Secret,bool Encrypt,bool Trust,int Interval);
+ string Decrypt(string encoded){
+  var raw=Convert.FromBase64String(encoded);
+  if(raw.Length<28)throw new InvalidOperationException("Invalid encrypted credential");
+  var plain=new byte[raw.Length-28];
+  using(var aes=new System.Security.Cryptography.AesGcm(key,16))aes.Decrypt(raw.AsSpan(0,12),raw.AsSpan(28),raw.AsSpan(12,16),plain);
+  return System.Text.Encoding.UTF8.GetString(plain);
+ }
+ async Task PollAll(CancellationToken ct){
+  var targets=new List<Target>();
+  await using(var c=new NpgsqlConnection(store)){
+   await c.OpenAsync(ct);
+   await using var q=new NpgsqlCommand("SELECT id,host,port,username,password_cipher,encrypt_connection,trust_certificate,interval_seconds FROM monitored_servers WHERE enabled=true",c);
+   await using var r=await q.ExecuteReaderAsync(ct);
+   while(await r.ReadAsync(ct))targets.Add(new Target(r.GetGuid(0),r.GetString(1),r.GetInt32(2),r.GetString(3),r.GetString(4),r.GetBoolean(5),r.GetBoolean(6),r.GetInt32(7)));
+  }
+  var active=targets.Select(t=>t.Id).ToHashSet();
+  foreach(var id in due.Keys.Where(id=>!active.Contains(id)).ToList())due.Remove(id);
+  var now=DateTime.UtcNow;
+  var selected=targets.Where(t=>!due.TryGetValue(t.Id,out var next)||next<=now).ToArray();
+  foreach(var t in selected)due[t.Id]=now.AddSeconds(t.Interval);
+  await Task.WhenAll(selected.Select(async t=>{
+   await gate.WaitAsync(ct);
+   try{await Poll(t,ct);}
+   finally{gate.Release();}
+  }));
+ }
+ async Task Poll(Target t,CancellationToken ct) {
+  // Each poll owns its own worker object, preventing cross-server identifier mixing.
+  var target=new TargetCollector(store,t.Id.ToString(),t.Host,t.Port,t.Username,Decrypt(t.Secret),t.Encrypt,t.Trust,log);
+  await target.Run(ct);
+ }
+}
+sealed class TargetCollector(string store,string server,string host,int port,string username,string password,bool encrypt,bool trust,ILogger log){
+ async Task Run(CancellationToken ct){
+  var b=new SqlConnectionStringBuilder{DataSource=$"tcp:{host},{port}",InitialCatalog="master",UserID=username,Password=password,Encrypt=encrypt,TrustServerCertificate=trust,ConnectTimeout=5,ApplicationName="MataSrikandhi-ReadOnly"};
   var sw=Stopwatch.StartNew();
   try {
    await using var sql=new SqlConnection(b.ConnectionString); await sql.OpenAsync(ct);sw.Stop();
@@ -26,17 +62,17 @@ sealed class MonitoringWorker(ILogger<MonitoringWorker> log):BackgroundService {
    await Safely("blocking",()=>CollectBlocking(sql,ct),ct);
    await Safely("jobs",()=>CollectJobs(sql,ct),ct);
   }catch(Exception ex)when(ex is not OperationCanceledException) {
-   try{await SaveHealth("offline",null,null,null,null,ex.GetType().Name+": "+ex.Message,ct);}catch(Exception e){log.LogError(e,"Cannot persist health failure");}
-   log.LogWarning(ex,"SQL Server poll failed");
+   try{await SaveHealth("offline",null,null,null,null,ex.GetType().Name,ct);}catch(Exception e){log.LogError(e,"Cannot persist health failure");}
+   log.LogWarning("SQL Server poll failed for target {Server}: {Type}",server,ex.GetType().Name);
   }
  }
  async Task Safely(string component,Func<Task> action,CancellationToken ct) {
   try{await action();}catch(Exception ex)when(ex is not OperationCanceledException){
-   log.LogWarning(ex,"{Component} collection failed",component);
+   log.LogWarning("Collection failed for {Server}, {Component}: {Type}",server,component,ex.GetType().Name);
    try{
     await using var c=new NpgsqlConnection(store);await c.OpenAsync(ct);
     await using var q=new NpgsqlCommand("INSERT INTO collector_events(server_name,component,message) VALUES (@s,@c,@m)",c);
-    q.Parameters.AddWithValue("s",server);q.Parameters.AddWithValue("c",component);q.Parameters.AddWithValue("m",(ex.GetType().Name+": "+ex.Message)[..Math.Min(1000,ex.GetType().Name.Length+2+ex.Message.Length)]);
+    q.Parameters.AddWithValue("s",server);q.Parameters.AddWithValue("c",component);q.Parameters.AddWithValue("m",ex.GetType().Name);
     await q.ExecuteNonQueryAsync(ct);
    }catch(Exception e){log.LogError(e,"Cannot persist collector event");}
   }

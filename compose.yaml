@@ -19,25 +19,22 @@ services:
     restart: unless-stopped
     environment:
       ASPNETCORE_URLS: http://+:8080
+      MONITOR_ENCRYPTION_KEY: ${MONITOR_ENCRYPTION_KEY:?Set MONITOR_ENCRYPTION_KEY in .env}
       ConnectionStrings__Monitoring: Host=postgres;Database=sentinel;Username=sentinel;Password=${POSTGRES_PASSWORD}
     depends_on:
       postgres:
         condition: service_healthy
   collector:
+    depends_on:
+      backend:
+        condition: service_started
+      postgres:
+        condition: service_healthy
     build: ./collector
     restart: unless-stopped
     environment:
       ConnectionStrings__Monitoring: Host=postgres;Database=sentinel;Username=sentinel;Password=${POSTGRES_PASSWORD}
-      SQLSERVER_HOST: ${SQLSERVER_HOST:?Set SQLSERVER_HOST in .env}
-      SQLSERVER_PORT: ${SQLSERVER_PORT:-1433}
-      SQLSERVER_USER: ${SQLSERVER_USER:?Set SQLSERVER_USER in .env}
-      SQLSERVER_PASSWORD: ${SQLSERVER_PASSWORD:?Set SQLSERVER_PASSWORD in .env}
-      SQLSERVER_ENCRYPT: ${SQLSERVER_ENCRYPT:-true}
-      SQLSERVER_TRUST_CERTIFICATE: ${SQLSERVER_TRUST_CERTIFICATE:-false}
-      MONITOR_INTERVAL_SECONDS: ${MONITOR_INTERVAL_SECONDS:-10}
-    depends_on:
-      postgres:
-        condition: service_healthy
+      MONITOR_ENCRYPTION_KEY: ${MONITOR_ENCRYPTION_KEY:?Set MONITOR_ENCRYPTION_KEY in .env}
   frontend:
     build: ./frontend
     restart: unless-stopped
