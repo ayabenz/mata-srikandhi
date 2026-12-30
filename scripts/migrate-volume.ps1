@@ -3,23 +3,45 @@ param(
   [string]$TargetVolume = "trinetra_sentinel_pg"
 )
 $ErrorActionPreference = "Stop"
-function Assert-Docker($Message) {
+
+function Assert-Docker([string]$Message) {
   if ($LASTEXITCODE -ne 0) { throw $Message }
 }
+
 if ($SourceVolume -eq $TargetVolume) { throw "Volume asal dan tujuan harus berbeda." }
+
 docker info --format "{{.ServerVersion}}" | Out-Null
 Assert-Docker "Docker daemon tidak dapat diakses."
-docker volume inspect $SourceVolume *> $null
-Assert-Docker "Volume asal '$SourceVolume' tidak ditemukan. Periksa dengan docker volume ls."
-docker volume inspect $TargetVolume *> $null
-if ($LASTEXITCODE -eq 0) { throw "Volume tujuan '$TargetVolume' sudah ada. Migrasi dibatalkan agar data tidak tertimpa." }
+
+# Query volume names instead of calling 'docker volume inspect' on a missing target.
+# In Windows PowerShell 5.1 a native command's stderr can become a terminating
+# error with ErrorActionPreference=Stop, even when the missing volume is expected.
+$volumes = @(docker volume ls --format "{{.Name}}")
+Assert-Docker "Tidak dapat membaca daftar Docker volume."
+
+if ($SourceVolume -notin $volumes) {
+  $available = if ($volumes.Count -gt 0) { $volumes -join ", " } else { "(tidak ada)" }
+  throw "Volume asal '$SourceVolume' tidak ditemukan. Volume tersedia: $available. Gunakan -SourceVolume jika nama berbeda."
+}
+if ($TargetVolume -in $volumes) {
+  throw "Volume tujuan '$TargetVolume' sudah ada. Migrasi dibatalkan agar data tidak tertimpa."
+}
+
 $active = @(docker ps -q --filter "volume=$SourceVolume")
 Assert-Docker "Tidak dapat memeriksa container yang memakai volume asal."
-if ($active.Count -gt 0 -and ($active -join "").Trim()) { throw "Masih ada container yang memakai volume asal. Hentikan terlebih dahulu tanpa opsi -v." }
+if (($active -join "").Trim()) {
+  throw "Masih ada container yang memakai volume asal. Hentikan PostgreSQL terlebih dahulu tanpa opsi -v."
+}
+
+# Inspect the source with a temporary read-only mount before making a destination.
+docker run --rm --mount "type=volume,source=$SourceVolume,target=/from,readonly" busybox:1.36 sh -ec 'test -f /from/PG_VERSION'
+Assert-Docker "Volume asal tidak berisi direktori data PostgreSQL (PG_VERSION tidak ditemukan). Tidak ada perubahan."
+
 docker volume create $TargetVolume | Out-Null
 Assert-Docker "Tidak dapat membuat volume tujuan."
-$cmd = 'test -f /from/PG_VERSION && test ! -e /to/PG_VERSION && cd /from && tar cf - . | tar xf - -C /to && test -f /to/PG_VERSION'
-docker run --rm --mount "type=volume,source=$SourceVolume,target=/from,readonly" --mount "type=volume,source=$TargetVolume,target=/to" busybox:1.36 sh -ec $cmd
-Assert-Docker "Gagal menyalin data. Volume asal tetap utuh; periksa volume tujuan sebelum mencoba ulang."
+$copy = 'set -e; cd /from; tar cf - . | tar xf - -C /to; test -f /to/PG_VERSION'
+docker run --rm --mount "type=volume,source=$SourceVolume,target=/from,readonly" --mount "type=volume,source=$TargetVolume,target=/to" busybox:1.36 sh -ec $copy
+Assert-Docker "Gagal menyalin data. Volume asal tetap utuh. Volume tujuan mungkin parsial; periksa sebelum mencoba ulang."
+
 Write-Host "Migrasi selesai: $SourceVolume -> $TargetVolume"
 Write-Host "Volume lama sengaja tidak dihapus. Jalankan TriNetra dan verifikasi histori sebelum pembersihan."
