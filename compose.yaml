@@ -46,3 +46,4 @@ services:
 volumes:
   sentinel_pg:
     name: trinetra_sentinel_pg
+    external: true

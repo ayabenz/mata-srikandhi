@@ -24,4 +24,4 @@ Jika `trinetra_sentinel_pg` **sudah ada**, skrip akan berhenti tanpa menimpanya.
 
 ## Instalasi baru
 
-Tidak perlu migrasi. Volume `trinetra_sentinel_pg` dibuat otomatis saat TriNetra pertama dijalankan.
+Tidak perlu migrasi. Buat volume satu kali dengan `docker volume create trinetra_sentinel_pg` sebelum `docker compose up`. Volume ini dideklarasikan sebagai `external: true` agar data yang telah dimigrasikan tetap terpasang tanpa warning dan tidak dihapus oleh Compose.

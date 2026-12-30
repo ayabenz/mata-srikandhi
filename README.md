@@ -9,9 +9,10 @@ Repository: https://github.com/ayabenz/trinetra
 1. Clone `https://github.com/ayabenz/trinetra.git` or update your existing Git remote.
 2. Create `.env` from `.env.example` only if you do not already have one.
 3. Set `POSTGRES_PASSWORD` and `MONITOR_ENCRYPTION_KEY` in `.env`. Generate an encryption key with PowerShell: `[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))`.
-4. Run `docker compose -f compose.yaml -f compose.ghcr.yaml pull`.
-5. Run `docker compose -f compose.yaml -f compose.ghcr.yaml up -d --no-build`.
-6. Open http://localhost:8080 and configure servers in **Servers**.
+4. For a fresh installation, create the named persistent volume once: `docker volume create trinetra_sentinel_pg`. For an existing installation, reuse the already migrated volume; do not recreate or delete it.
+5. Run `docker compose -f compose.yaml -f compose.ghcr.yaml pull`.
+6. Run `docker compose -f compose.yaml -f compose.ghcr.yaml up -d --no-build`.
+7. Open http://localhost:8080 and configure servers in **Servers**.
 
 Images: `ghcr.io/ayabenz/trinetra-frontend`, `ghcr.io/ayabenz/trinetra-backend`, and `ghcr.io/ayabenz/trinetra-collector`.
 
@@ -19,7 +20,7 @@ To build directly from source instead, use `docker compose up -d --build`.
 
 ## Existing installations — preserve database history and saved credentials
 
-**Changing the Compose project name changes its default Docker volume names.** TriNetra uses the project name `trinetra`, and by default the PostgreSQL volume `trinetra_sentinel_pg`. To migrate an existing PostgreSQL volume to `trinetra_sentinel_pg`, follow [the migration guide](docs/RENAMING.md) **before** starting the new stack.
+**Changing the Compose project name changes its default Docker volume names.** TriNetra uses the project name `trinetra` and a fixed external PostgreSQL volume `trinetra_sentinel_pg`, which is never automatically deleted by Compose.  To migrate an existing PostgreSQL volume to `trinetra_sentinel_pg`, follow [the migration guide](docs/RENAMING.md) **before** starting the new stack.
 
 Keep the old `POSTGRES_PASSWORD` and `MONITOR_ENCRYPTION_KEY` intact. The key is needed to decrypt stored server credentials.
 
