@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$ServiceAccount="",[string]$Repository="ayabenz/trinetra",[switch]$SkipGitPull)
+param([string]$ServiceAccount="LocalSystem",[string]$Repository="ayabenz/trinetra",[switch]$SkipGitPull)
 $ErrorActionPreference="Stop"
 Set-StrictMode -Version Latest
 $root=(Resolve-Path (Join-Path $PSScriptRoot "..")).Path

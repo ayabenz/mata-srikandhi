@@ -31,3 +31,7 @@ PostgreSQL connection uses `127.0.0.1:15432`; there is no need to expose Postgre
 `Get-Service TriNetraCollector`, `Get-WinEvent -LogName Application -MaxEvents 50 | Where-Object ProviderName -like '*TriNetra*'`, and TriNetra's Collector Events / Server Health pages.
 
 The Windows collector artifact is separate from the GHCR images. Keep the old data volume and encryption key. Do not run Docker and Windows collector simultaneously.
+
+## LocalSystem (tanpa password)
+
+Installer dan `setup-windows.ps1` sekarang menggunakan `LocalSystem` sebagai default. Jalankan `powershell -ExecutionPolicy Bypass -File .\\scripts\\setup-windows.ps1` di PowerShell Administrator. Untuk komputer anggota domain, saat koneksi ke SQL Server lain LocalSystem akan diwakili akun komputer `DOMAIN\\NAMA-PC$`. Login Windows pribadi bukan identitasnya. Beri hanya permission monitoring yang diperlukan untuk akun komputer pada SQL Server. Lihat [panduan otomatis](AUTOMATED_SETUP.md).

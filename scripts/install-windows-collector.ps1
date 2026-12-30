@@ -1,6 +1,6 @@
 param(
  [Parameter(Mandatory=$true)][string]$PublishDirectory,
- [string]$ServiceAccount="",
+ [string]$ServiceAccount="LocalSystem",
  [string]$ProjectEnv=".env",
  [string]$ServiceName="TriNetraCollector"
 )
@@ -20,23 +20,35 @@ $existing=Get-Service $ServiceName -ErrorAction SilentlyContinue
 if($existing){
  $serviceInfo=Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
  if(-not $serviceInfo -or $serviceInfo.PathName -notlike "*$exe*"){throw "Service dengan nama sama sudah menggunakan executable lain"}
- if($ServiceAccount -and $ServiceAccount -ne $serviceInfo.StartName){throw "Akun service sebelumnya berbeda; sesuaikan lewat Services.msc"}
+ $isLocalSystem=$ServiceAccount -in @("LocalSystem","NT AUTHORITY\\SYSTEM")
+ $isCurrentLocalSystem=$serviceInfo.StartName -in @("LocalSystem","NT AUTHORITY\\SYSTEM")
+ if(($isLocalSystem -and -not $isCurrentLocalSystem) -or (-not $isLocalSystem -and $ServiceAccount -ne $serviceInfo.StartName)){
+  throw "Service sudah memakai akun $($serviceInfo.StartName), berbeda dengan $ServiceAccount. Ubah secara eksplisit melalui Services.msc sebelum update."
+ }
  $ServiceAccount=$serviceInfo.StartName
  if($existing.Status -ne "Stopped"){Stop-Service $ServiceName; $existing.WaitForStatus("Stopped",[TimeSpan]::FromSeconds(30))}
 }else{
- if(-not $ServiceAccount){$ServiceAccount=Read-Host "Windows service account (DOMAIN\svc_trinetra)"}
- if(-not $ServiceAccount){throw "ServiceAccount wajib diisi"}
+ if(-not $ServiceAccount){$ServiceAccount="LocalSystem"}
 }
 New-Item -ItemType Directory -Path $target -Force | Out-Null
 Copy-Item -Path (Join-Path $src "*") -Destination $target -Recurse -Force
 $json=@{ConnectionStrings=@{Monitoring="Host=127.0.0.1;Port=15432;Database=sentinel;Username=sentinel;Password=$($vars["POSTGRES_PASSWORD"])" };MONITOR_ENCRYPTION_KEY=$vars["MONITOR_ENCRYPTION_KEY"]} | ConvertTo-Json -Depth 5
 [System.IO.File]::WriteAllText((Join-Path $target "appsettings.json"),$json,(New-Object System.Text.UTF8Encoding($false)))
-& icacls.exe $target /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "$($ServiceAccount):(OI)(CI)RX" | Out-Null
+$isLocalSystem=$ServiceAccount -in @("LocalSystem","NT AUTHORITY\\SYSTEM")
+$aclArgs=@("/inheritance:r","/grant:r","*S-1-5-18:(OI)(CI)F","*S-1-5-32-544:(OI)(CI)F")
+if(-not $isLocalSystem){$aclArgs+=("$($ServiceAccount):(OI)(CI)RX")}
+& icacls.exe $target @aclArgs | Out-Null
 Check "Gagal mengatur ACL Windows Service"
 if(-not $existing){
- $creds=Get-Credential -UserName $ServiceAccount -Message "Password akun Windows Service"
- if(-not $creds){throw "Credential wajib diisi"}
- New-Service -Name $ServiceName -DisplayName "TriNetra Collector" -Description "SQL Server monitoring" -BinaryPathName ('"'+$exe+'"') -StartupType Automatic -Credential $creds | Out-Null
+ $baseArgs=@{Name=$ServiceName;DisplayName="TriNetra Collector";Description="SQL Server monitoring";BinaryPathName=('"' + $exe + '"');StartupType="Automatic"}
+ if($isLocalSystem){
+  # New-Service without Credential installs as LocalSystem. No password prompt.
+  New-Service @baseArgs | Out-Null
+ }else{
+  $creds=Get-Credential -UserName $ServiceAccount -Message "Password akun Windows Service"
+  if(-not $creds){throw "Credential wajib diisi"}
+  New-Service @baseArgs -Credential $creds | Out-Null
+ }
 }
 Start-Service $ServiceName
 (Get-Service $ServiceName).WaitForStatus("Running",[TimeSpan]::FromSeconds(30))
