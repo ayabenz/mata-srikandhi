@@ -20,8 +20,8 @@ $existing=Get-Service $ServiceName -ErrorAction SilentlyContinue
 if($existing){
  $serviceInfo=Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
  if(-not $serviceInfo -or $serviceInfo.PathName -notlike "*$exe*"){throw "Service dengan nama sama sudah menggunakan executable lain"}
- $isLocalSystem=$ServiceAccount -in @("LocalSystem","NT AUTHORITY\\SYSTEM")
- $isCurrentLocalSystem=$serviceInfo.StartName -in @("LocalSystem","NT AUTHORITY\\SYSTEM")
+ $isLocalSystem=$ServiceAccount -in @("LocalSystem","NT AUTHORITY\SYSTEM")
+ $isCurrentLocalSystem=$serviceInfo.StartName -in @("LocalSystem","NT AUTHORITY\SYSTEM")
  if(($isLocalSystem -and -not $isCurrentLocalSystem) -or (-not $isLocalSystem -and $ServiceAccount -ne $serviceInfo.StartName)){
   throw "Service sudah memakai akun $($serviceInfo.StartName), berbeda dengan $ServiceAccount. Ubah secara eksplisit melalui Services.msc sebelum update."
  }
@@ -34,7 +34,7 @@ New-Item -ItemType Directory -Path $target -Force | Out-Null
 Copy-Item -Path (Join-Path $src "*") -Destination $target -Recurse -Force
 $json=@{ConnectionStrings=@{Monitoring="Host=127.0.0.1;Port=15432;Database=sentinel;Username=sentinel;Password=$($vars["POSTGRES_PASSWORD"])" };MONITOR_ENCRYPTION_KEY=$vars["MONITOR_ENCRYPTION_KEY"]} | ConvertTo-Json -Depth 5
 [System.IO.File]::WriteAllText((Join-Path $target "appsettings.json"),$json,(New-Object System.Text.UTF8Encoding($false)))
-$isLocalSystem=$ServiceAccount -in @("LocalSystem","NT AUTHORITY\\SYSTEM")
+$isLocalSystem=$ServiceAccount -in @("LocalSystem","NT AUTHORITY\SYSTEM")
 $aclArgs=@("/inheritance:r","/grant:r","*S-1-5-18:(OI)(CI)F","*S-1-5-32-544:(OI)(CI)F")
 if(-not $isLocalSystem){$aclArgs+=("$($ServiceAccount):(OI)(CI)RX")}
 & icacls.exe $target @aclArgs | Out-Null
