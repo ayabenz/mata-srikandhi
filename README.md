@@ -18,6 +18,10 @@ Images: `ghcr.io/ayabenz/trinetra-frontend`, `ghcr.io/ayabenz/trinetra-backend`,
 
 To build directly from source instead, use `docker compose up -d --build`.
 
+## Windows Authentication / Windows Service collector
+
+For Windows integrated SQL Server authentication, run the collector as a Windows Service while keeping UI/API/PostgreSQL in Docker. See [Windows Service setup](docs/WINDOWS_SERVICE.md). The collector Windows build is distributed as a GitHub Actions artifact (not a Docker image).
+
 ## Existing installations — preserve database history and saved credentials
 
 **Changing the Compose project name changes its default Docker volume names.** TriNetra uses the project name `trinetra` and a fixed external PostgreSQL volume `trinetra_sentinel_pg`, which is never automatically deleted by Compose.  To migrate an existing PostgreSQL volume to `trinetra_sentinel_pg`, follow [the migration guide](docs/RENAMING.md) **before** starting the new stack.

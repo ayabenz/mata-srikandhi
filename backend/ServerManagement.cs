@@ -5,7 +5,7 @@ using Npgsql;
 using NpgsqlTypes;
 
 public static class ServerManagement {
- public record TargetRequest(string Name,string Host,int Port,string Username,string? Password,bool Encrypt,bool TrustCertificate,bool Enabled,int IntervalSeconds);
+ public record TargetRequest(string Name,string Host,int Port,string Username,string? Password,bool Encrypt,bool TrustCertificate,bool Enabled,int IntervalSeconds,string AuthType="sql");
  public static async Task Init(NpgsqlDataSource db) {
   await using var c=await db.OpenConnectionAsync();
   await using var cmd=new NpgsqlCommand(@"CREATE TABLE IF NOT EXISTS monitored_servers (
@@ -15,6 +15,8 @@ public static class ServerManagement {
     interval_seconds INTEGER NOT NULL DEFAULT 10, updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )",c);
   await cmd.ExecuteNonQueryAsync();
+  await using var upgrade=new NpgsqlCommand("ALTER TABLE monitored_servers ADD COLUMN IF NOT EXISTS auth_type TEXT NOT NULL DEFAULT 'sql'",c);
+  await upgrade.ExecuteNonQueryAsync();
  }
  static byte[] Key() {
   var raw=Environment.GetEnvironmentVariable("MONITOR_ENCRYPTION_KEY") ?? throw new InvalidOperationException("MONITOR_ENCRYPTION_KEY is required");
@@ -35,10 +37,12 @@ public static class ServerManagement {
   using(var aes=new AesGcm(Key(),16))aes.Encrypt(nonce,data,cipher,tag);
   return Convert.ToBase64String(nonce.Concat(tag).Concat(cipher).ToArray());
  }
- static bool Valid(TargetRequest t)=>!string.IsNullOrWhiteSpace(t.Name)&&t.Name.Length<=120&&!string.IsNullOrWhiteSpace(t.Host)&&t.Host.Length<=253&&!t.Host.Any(char.IsWhiteSpace)&&!string.IsNullOrWhiteSpace(t.Username)&&t.Username.Length<=128&&t.Port>=1&&t.Port<=65535&&t.IntervalSeconds>=5&&t.IntervalSeconds<=300;
- public record TestRequest(string Host,int Port,string Username,string? Password,bool Encrypt,bool TrustCertificate,Guid? ServerId);
+ static bool Valid(TargetRequest t)=>!string.IsNullOrWhiteSpace(t.Name)&&t.Name.Length<=120&&!string.IsNullOrWhiteSpace(t.Host)&&t.Host.Length<=253&&!t.Host.Any(char.IsWhiteSpace)&&(t.AuthType=="windows"||(t.AuthType=="sql"&&!string.IsNullOrWhiteSpace(t.Username)&&t.Username.Length<=128))&&t.Port>=1&&t.Port<=65535&&t.IntervalSeconds>=5&&t.IntervalSeconds<=300&&(t.AuthType=="sql"||t.AuthType=="windows");
+ public record TestRequest(string Host,int Port,string Username,string? Password,bool Encrypt,bool TrustCertificate,Guid? ServerId,string AuthType="sql");
  static async Task<IResult> TestConnection(TestRequest target,NpgsqlDataSource db,CancellationToken ct) {
-  if(string.IsNullOrWhiteSpace(target.Host)||target.Host.Length>253||target.Host.Any(char.IsWhiteSpace)||target.Port is <1 or >65535||string.IsNullOrWhiteSpace(target.Username))return Results.BadRequest(new{code="invalid_configuration",message="Invalid hostname, port, or username"});
+  if(string.IsNullOrWhiteSpace(target.Host)||target.Host.Length>253||target.Host.Any(char.IsWhiteSpace)||target.Port is <1 or >65535||(target.AuthType=="sql"&&string.IsNullOrWhiteSpace(target.Username)))return Results.BadRequest(new{code="invalid_configuration",message="Invalid hostname, port, or username"});
+  if(target.AuthType=="windows")return Results.Ok(new {success=false,connected=false,stage="windows_service",code="requires_windows_service",message="Windows Authentication menggunakan identitas akun TriNetraCollector Windows Service. Simpan server lalu lihat status polling; backend Docker tidak dapat menguji kredensial Windows Service."});
+  if(target.AuthType!="sql")return Results.BadRequest(new{code="invalid_configuration"});
   string? password=target.Password;
   if(string.IsNullOrEmpty(password)&&target.ServerId.HasValue){
    await using var pg=await db.OpenConnectionAsync(ct);
@@ -78,20 +82,20 @@ public static class ServerManagement {
   app.MapPost("/api/servers/test",TestConnection);
   app.MapGet("/api/servers",async(NpgsqlDataSource db,CancellationToken ct)=>{
    var list=new List<object>();await using var c=await db.OpenConnectionAsync(ct);
-   await using var cmd=new NpgsqlCommand(@"SELECT id,name,host,port,username,encrypt_connection,trust_certificate,enabled,interval_seconds,updated_at FROM monitored_servers ORDER BY name",c);
+   await using var cmd=new NpgsqlCommand(@"SELECT id,name,host,port,username,encrypt_connection,trust_certificate,enabled,interval_seconds,updated_at,auth_type FROM monitored_servers ORDER BY name",c);
    await using var r=await cmd.ExecuteReaderAsync(ct);
-   while(await r.ReadAsync(ct))list.Add(new{id=r.GetGuid(0),name=r.GetString(1),host=r.GetString(2),port=r.GetInt32(3),username=r.GetString(4),encrypt=r.GetBoolean(5),trustCertificate=r.GetBoolean(6),enabled=r.GetBoolean(7),intervalSeconds=r.GetInt32(8),updatedAt=r.GetDateTime(9)});
+   while(await r.ReadAsync(ct))list.Add(new{id=r.GetGuid(0),name=r.GetString(1),host=r.GetString(2),port=r.GetInt32(3),username=r.GetString(4),encrypt=r.GetBoolean(5),trustCertificate=r.GetBoolean(6),enabled=r.GetBoolean(7),intervalSeconds=r.GetInt32(8),updatedAt=r.GetDateTime(9),authType=r.GetString(10)});
    return Results.Ok(list);
   });
   app.MapPost("/api/servers",async(TargetRequest t,NpgsqlDataSource db,CancellationToken ct)=>{
-   if(!Valid(t)||string.IsNullOrEmpty(t.Password))return Results.BadRequest(new{error="Invalid target or missing password"});
+   if(!Valid(t)||(t.AuthType=="sql"&&string.IsNullOrEmpty(t.Password)))return Results.BadRequest(new{error="Invalid target or missing password"});
    await using var c=await db.OpenConnectionAsync(ct);
    try{
     var id=Guid.NewGuid();
-    await using var cmd=new NpgsqlCommand(@"INSERT INTO monitored_servers(id,name,host,port,username,password_cipher,encrypt_connection,trust_certificate,enabled,interval_seconds)
-     VALUES(@id,@n,@h,@p,@u,@pw,@e,@tc,@on,@i)",c);
+    await using var cmd=new NpgsqlCommand(@"INSERT INTO monitored_servers(id,name,host,port,username,password_cipher,encrypt_connection,trust_certificate,enabled,interval_seconds,auth_type)
+     VALUES(@id,@n,@h,@p,@u,@pw,@e,@tc,@on,@i,@auth)",c);
     cmd.Parameters.AddWithValue("id",id);cmd.Parameters.AddWithValue("n",t.Name.Trim());cmd.Parameters.AddWithValue("h",t.Host.Trim());cmd.Parameters.AddWithValue("p",t.Port);cmd.Parameters.AddWithValue("u",t.Username);
-    cmd.Parameters.AddWithValue("pw",Encrypt(t.Password));cmd.Parameters.AddWithValue("e",t.Encrypt);cmd.Parameters.AddWithValue("tc",t.TrustCertificate);cmd.Parameters.AddWithValue("on",t.Enabled);cmd.Parameters.AddWithValue("i",t.IntervalSeconds);
+    cmd.Parameters.AddWithValue("pw",t.AuthType=="sql"?Encrypt(t.Password!):"");cmd.Parameters.AddWithValue("auth",t.AuthType);cmd.Parameters.AddWithValue("e",t.Encrypt);cmd.Parameters.AddWithValue("tc",t.TrustCertificate);cmd.Parameters.AddWithValue("on",t.Enabled);cmd.Parameters.AddWithValue("i",t.IntervalSeconds);
     await cmd.ExecuteNonQueryAsync(ct);return Results.Created($"/api/servers/{id}",new{id});
    }catch(PostgresException e)when(e.SqlState=="23505"){return Results.Conflict(new{error="Name already exists"});}
   });
@@ -99,10 +103,18 @@ public static class ServerManagement {
    if(!Valid(t))return Results.BadRequest(new{error="Invalid server configuration"});
    await using var c=await db.OpenConnectionAsync(ct);
    try{
+    await using(var previous=new NpgsqlCommand("SELECT auth_type,password_cipher FROM monitored_servers WHERE id=@id",c)){
+     previous.Parameters.AddWithValue("id",id);
+     await using var reader=await previous.ExecuteReaderAsync(ct);
+     if(!await reader.ReadAsync(ct))return Results.NotFound();
+     if(t.AuthType=="sql"&&string.IsNullOrEmpty(t.Password)&&(reader.GetString(0)!="sql"||string.IsNullOrEmpty(reader.GetString(1))))
+      return Results.BadRequest(new{error="SQL password is required when switching from Windows Authentication"});
+    }
     await using var cmd=new NpgsqlCommand(@"UPDATE monitored_servers SET name=@n,host=@h,port=@p,username=@u,encrypt_connection=@e,trust_certificate=@tc,enabled=@on,interval_seconds=@i,
-     password_cipher=COALESCE(@pw,password_cipher),updated_at=now() WHERE id=@id",c);
+     password_cipher=CASE WHEN @auth='windows' THEN '' ELSE COALESCE(@pw,password_cipher) END,auth_type=@auth,updated_at=now() WHERE id=@id",c);
     cmd.Parameters.AddWithValue("id",id);cmd.Parameters.AddWithValue("n",t.Name.Trim());cmd.Parameters.AddWithValue("h",t.Host.Trim());cmd.Parameters.AddWithValue("p",t.Port);cmd.Parameters.AddWithValue("u",t.Username);
-    cmd.Parameters.AddWithValue("pw",NpgsqlDbType.Text,(object?)(string.IsNullOrEmpty(t.Password)?null:Encrypt(t.Password))??DBNull.Value);
+    cmd.Parameters.AddWithValue("pw",NpgsqlDbType.Text,(object?)(string.IsNullOrEmpty(t.Password)||t.AuthType=="windows"?null:Encrypt(t.Password))??DBNull.Value);
+    cmd.Parameters.AddWithValue("auth",t.AuthType);
     cmd.Parameters.AddWithValue("e",t.Encrypt);cmd.Parameters.AddWithValue("tc",t.TrustCertificate);cmd.Parameters.AddWithValue("on",t.Enabled);cmd.Parameters.AddWithValue("i",t.IntervalSeconds);
     return await cmd.ExecuteNonQueryAsync(ct)>0?Results.NoContent():Results.NotFound();
    }catch(PostgresException e)when(e.SqlState=="23505"){return Results.Conflict(new{error="Name already exists"});}

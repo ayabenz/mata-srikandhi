@@ -1,16 +1,18 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Configuration;
 using Npgsql;
 using System.Diagnostics;
 var builder=Host.CreateApplicationBuilder(args);
+builder.Services.AddWindowsService(options=>options.ServiceName="TriNetraCollector");
 builder.Services.AddHostedService<MonitoringWorker>();
 await builder.Build().RunAsync();
-sealed class MonitoringWorker(ILogger<MonitoringWorker> log):BackgroundService {
+sealed class MonitoringWorker(ILogger<MonitoringWorker> log,IConfiguration config):BackgroundService {
  readonly SemaphoreSlim gate=new(4);
  readonly Dictionary<Guid,DateTime> due=new();
- readonly byte[] key=Convert.FromBase64String(Environment.GetEnvironmentVariable("MONITOR_ENCRYPTION_KEY")??throw new InvalidOperationException("MONITOR_ENCRYPTION_KEY missing"));
- readonly string store=Environment.GetEnvironmentVariable("ConnectionStrings__Monitoring")??throw new InvalidOperationException("Monitoring connection required");
+ readonly byte[] key=Convert.FromBase64String(config["MONITOR_ENCRYPTION_KEY"]??throw new InvalidOperationException("MONITOR_ENCRYPTION_KEY missing"));
+ readonly string store=config.GetConnectionString("Monitoring")??throw new InvalidOperationException("Monitoring connection required");
  protected override async Task ExecuteAsync(CancellationToken ct) {
   if(key.Length!=32)throw new InvalidOperationException("Encryption key must be 32 bytes");
   while(!ct.IsCancellationRequested) {
@@ -18,7 +20,7 @@ sealed class MonitoringWorker(ILogger<MonitoringWorker> log):BackgroundService {
    try{await Task.Delay(TimeSpan.FromSeconds(2),ct);}catch(OperationCanceledException){break;}
   }
  }
- record Target(Guid Id,string Host,int Port,string Username,string Secret,bool Encrypt,bool Trust,int Interval);
+ record Target(Guid Id,string Host,int Port,string Username,string Secret,bool Encrypt,bool Trust,int Interval,string AuthType);
  string Decrypt(string encoded){
   var raw=Convert.FromBase64String(encoded);
   if(raw.Length<28)throw new InvalidOperationException("Invalid encrypted credential");
@@ -30,9 +32,9 @@ sealed class MonitoringWorker(ILogger<MonitoringWorker> log):BackgroundService {
   var targets=new List<Target>();
   await using(var c=new NpgsqlConnection(store)){
    await c.OpenAsync(ct);
-   await using var q=new NpgsqlCommand("SELECT id,host,port,username,password_cipher,encrypt_connection,trust_certificate,interval_seconds FROM monitored_servers WHERE enabled=true",c);
+   await using var q=new NpgsqlCommand("SELECT id,host,port,username,password_cipher,encrypt_connection,trust_certificate,interval_seconds,auth_type FROM monitored_servers WHERE enabled=true",c);
    await using var r=await q.ExecuteReaderAsync(ct);
-   while(await r.ReadAsync(ct))targets.Add(new Target(r.GetGuid(0),r.GetString(1),r.GetInt32(2),r.GetString(3),r.GetString(4),r.GetBoolean(5),r.GetBoolean(6),r.GetInt32(7)));
+   while(await r.ReadAsync(ct))targets.Add(new Target(r.GetGuid(0),r.GetString(1),r.GetInt32(2),r.GetString(3),r.GetString(4),r.GetBoolean(5),r.GetBoolean(6),r.GetInt32(7),r.GetString(8)));
   }
   var active=targets.Select(t=>t.Id).ToHashSet();
   foreach(var id in due.Keys.Where(id=>!active.Contains(id)).ToList())due.Remove(id);
@@ -47,13 +49,16 @@ sealed class MonitoringWorker(ILogger<MonitoringWorker> log):BackgroundService {
  }
  async Task Poll(Target t,CancellationToken ct) {
   // Each poll owns its own worker object, preventing cross-server identifier mixing.
-  var target=new TargetCollector(store,t.Id.ToString(),t.Host,t.Port,t.Username,Decrypt(t.Secret),t.Encrypt,t.Trust,log);
+  var target=new TargetCollector(store,t.Id.ToString(),t.Host,t.Port,t.Username,t.AuthType=="windows"?"":Decrypt(t.Secret),t.Encrypt,t.Trust,t.AuthType,log);
   await target.Run(ct);
  }
 }
-sealed class TargetCollector(string store,string server,string host,int port,string username,string password,bool encrypt,bool trust,ILogger log){
+sealed class TargetCollector(string store,string server,string host,int port,string username,string password,bool encrypt,bool trust,string authType,ILogger log){
  public async Task Run(CancellationToken ct){
-  var b=new SqlConnectionStringBuilder{DataSource=$"tcp:{host},{port}",InitialCatalog="master",UserID=username,Password=password,Encrypt=encrypt,TrustServerCertificate=trust,ConnectTimeout=5,ApplicationName="TriNetra-ReadOnly"};
+  var b=new SqlConnectionStringBuilder{DataSource=$"tcp:{host},{port}",InitialCatalog="master",Encrypt=encrypt,TrustServerCertificate=trust,ConnectTimeout=5,ApplicationName="TriNetra-ReadOnly"};
+  if(authType=="windows")b.IntegratedSecurity=true;
+  else if(authType=="sql"){b.UserID=username;b.Password=password;}
+  else throw new InvalidOperationException("Unsupported authentication type");
   var sw=Stopwatch.StartNew();
   try {
    await using var sql=new SqlConnection(b.ConnectionString); await sql.OpenAsync(ct);sw.Stop();

@@ -2,3 +2,5 @@
 .server-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.server-form label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#afbed0}.server-form input:not([type=checkbox]){background:#0d1827;color:#f1f6fc;padding:10px;border:1px solid #405368;border-radius:6px}.server-form label.check{flex-direction:row;align-items:center}.form-actions{display:flex;gap:8px}.form-actions button,td button{background:#16433e;color:#c1ffeb;border:1px solid #23745f;border-radius:5px;padding:8px 10px;cursor:pointer}td button{font-size:11px}button:disabled{opacity:.5;cursor:not-allowed}@media(max-width:850px){.server-form{grid-template-columns:1fr}}
 .filter{margin:0 0 16px}.filter select{background:#15263a;color:#eef4fa;border:1px solid #405368;border-radius:6px;padding:8px;margin-left:8px}
 .test-ok{padding:14px;border-radius:7px;background:#16433e;color:#baffdf;margin-top:12px}.test-ok p{color:#baffdf}
+
+.server-form select{background:#0d1827;color:#f1f6fc;padding:10px;border:1px solid #405368;border-radius:6px}.server-form .auth-help{grid-column:1/-1;color:#c2d4eb}
