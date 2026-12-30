@@ -1,6 +1,6 @@
 param(
  [Parameter(Mandatory=$true)][string]$PublishDirectory,
- [string]$ServiceAccount="LocalSystem",
+ [string]$ServiceAccount="",
  [string]$ProjectEnv=".env",
  [string]$ServiceName="TriNetraCollector"
 )
@@ -20,15 +20,33 @@ $existing=Get-Service $ServiceName -ErrorAction SilentlyContinue
 if($existing){
  $serviceInfo=Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
  if(-not $serviceInfo -or $serviceInfo.PathName -notlike "*$exe*"){throw "Service dengan nama sama sudah menggunakan executable lain"}
+ $oldAccount=[string]$serviceInfo.StartName
+ if(-not $ServiceAccount){$ServiceAccount=$oldAccount}
  $isLocalSystem=$ServiceAccount -in @("LocalSystem","NT AUTHORITY\SYSTEM")
- $isCurrentLocalSystem=$serviceInfo.StartName -in @("LocalSystem","NT AUTHORITY\SYSTEM")
- if(($isLocalSystem -and -not $isCurrentLocalSystem) -or (-not $isLocalSystem -and $ServiceAccount -ne $serviceInfo.StartName)){
-  throw "Service sudah memakai akun $($serviceInfo.StartName), berbeda dengan $ServiceAccount. Ubah secara eksplisit melalui Services.msc sebelum update."
+ $isCurrentLocalSystem=$oldAccount -in @("LocalSystem","NT AUTHORITY\SYSTEM")
+ $changeAccount=($isLocalSystem -ne $isCurrentLocalSystem) -or (-not $isLocalSystem -and $ServiceAccount -ine $oldAccount)
+ if($changeAccount -and -not $isLocalSystem){
+  $creds=Get-Credential -UserName $ServiceAccount -Message "Password akun Windows Service"
+  if(-not $creds){throw "Perubahan akun dibatalkan"}
+  if($creds.UserName -ine $ServiceAccount){throw "Nama akun pada prompt tidak sesuai"}
  }
- $ServiceAccount=$serviceInfo.StartName
  if($existing.Status -ne "Stopped"){Stop-Service $ServiceName; $existing.WaitForStatus("Stopped",[TimeSpan]::FromSeconds(30))}
+ if($changeAccount){
+  $args=@{StartName=$ServiceAccount}
+  if($isLocalSystem){$args.StartName="LocalSystem";$args.StartPassword=""}
+  else{$args.StartPassword=$creds.GetNetworkCredential().Password}
+  try{
+   $changed=Invoke-CimMethod -InputObject $serviceInfo -MethodName Change -Arguments $args -ErrorAction Stop
+   if($changed.ReturnValue -ne 0){throw "Win32_Service.Change gagal kode $($changed.ReturnValue); cek password dan Log on as a service."}
+  }catch{
+   try{Start-Service $ServiceName -ErrorAction Stop}catch{}
+   throw
+  }finally{$args.Remove("StartPassword");$creds=$null}
+  Write-Host "Account Windows Service sekarang: $ServiceAccount"
+ }
 }else{
- if(-not $ServiceAccount){$ServiceAccount="LocalSystem"}
+ if(-not $ServiceAccount){$ServiceAccount=Read-Host "Nama akun Windows (atau LocalSystem)"}
+ if(-not $ServiceAccount){throw "Akun harus diisi pada instalasi pertama"}
 }
 New-Item -ItemType Directory -Path $target -Force | Out-Null
 Copy-Item -Path (Join-Path $src "*") -Destination $target -Recurse -Force
