@@ -17,3 +17,7 @@ Dalam domain Active Directory, LocalSystem menggunakan **akun komputer** saat me
 ## Mengembalikan akun Windows domain
 
 Jalankan PowerShell Administrator: `powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1 -ServiceAccount "DATASCRIP\benny_aziz"`. Password diminta lewat prompt kredensial; tidak dimasukkan dalam command line. Pada update berikutnya tanpa parameter, identitas service saat ini dipertahankan. Akun harus memiliki hak Log on as a service dan permission SQL Server yang diperlukan.
+
+## Menjalankan versi script terbaru setelah git pull
+
+Cukup jalankan `powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1 -ServiceAccount "DATASCRIP\benny_aziz"` dari PowerShell Administrator. Skrip melakukan `git pull --ff-only origin main`. Jika commit berubah, proses lama menjalankan ulang `setup-windows.ps1` yang **baru di-pull** memakai akun dan opsi yang sama, tanpa mengulang `git pull` atau restart berulang. Jika tidak ada perubahan, proses berjalan seperti biasa. Tidak perlu lagi menjalankan `git pull origin main` secara terpisah.

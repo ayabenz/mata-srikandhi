@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$ServiceAccount="",[string]$Repository="ayabenz/trinetra",[switch]$SkipGitPull)
+param([string]$ServiceAccount="",[string]$Repository="ayabenz/trinetra",[switch]$SkipGitPull,[switch]$ResumedAfterPull)
 $ErrorActionPreference="Stop"
 Set-StrictMode -Version Latest
 $root=(Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -15,7 +15,29 @@ function GetGh {
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw "Buka PowerShell as Administrator"}
 if(-not (Test-Path ".env")){throw ".env tidak ditemukan. Jangan buat ulang kunci enkripsi atau password database."}
 Step "Update repository"
-if(-not $SkipGitPull){git pull --ff-only origin main;Check "Git pull gagal"}
+if(-not $SkipGitPull){
+ $shaBefore=(git rev-parse HEAD).Trim()
+ Check "Tidak dapat membaca HEAD sebelum git pull"
+ git pull --ff-only origin main
+ Check "Git pull gagal; setup dibatalkan"
+ $shaAfter=(git rev-parse HEAD).Trim()
+ Check "Tidak dapat membaca HEAD setelah git pull"
+ if($shaAfter -ne $shaBefore){
+  if($ResumedAfterPull){throw "Pengaman restart: setup sudah pernah dijalankan ulang; tidak akan mengulangi restart."}
+  Step "Mulai ulang dengan setup-windows.ps1 versi hasil git pull"
+  # The currently running script was parsed before git pull; run the refreshed file
+  # in a new PowerShell process so updated functions and logic are actually loaded.
+  $updatedScript=Join-Path $PSScriptRoot "setup-windows.ps1"
+  $powershellExe=Join-Path $PSHOME "powershell.exe"
+  if(-not (Test-Path -LiteralPath $powershellExe)){$powershellExe=(Get-Process -Id $PID).Path}
+  $relaunchArgs=@("-NoProfile","-ExecutionPolicy","Bypass","-File",$updatedScript,"-SkipGitPull","-ResumedAfterPull","-Repository",$Repository)
+  if($ServiceAccount){$relaunchArgs+=@("-ServiceAccount",$ServiceAccount)}
+  & $powershellExe @relaunchArgs
+  $childExit=$LASTEXITCODE
+  if($childExit -ne 0){throw "Setup versi terbaru gagal dengan exit code $childExit"}
+  exit 0
+ }
+}
 Step "Periksa Docker dan GitHub CLI"
 docker info --format "{{.ServerVersion}}" | Out-Null
 Check "Docker Desktop tidak berjalan"
