@@ -45,4 +45,4 @@ services:
       - backend
 volumes:
   sentinel_pg:
-    name: ${TRINETRA_PG_VOLUME:-trinetra_sentinel_pg}
+    name: trinetra_sentinel_pg

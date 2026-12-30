@@ -19,7 +19,7 @@ To build directly from source instead, use `docker compose up -d --build`.
 
 ## Existing installations — preserve database history and saved credentials
 
-**Changing the Compose project name changes its default Docker volume names.** TriNetra uses the project name `trinetra`, and by default the PostgreSQL volume `trinetra_sentinel_pg`. To reuse the old Mata Srikandhi data, read [the migration guide](docs/RENAMING.md) **before** launching the newly named stack.
+**Changing the Compose project name changes its default Docker volume names.** TriNetra uses the project name `trinetra`, and by default the PostgreSQL volume `trinetra_sentinel_pg`. To migrate an existing PostgreSQL volume to `trinetra_sentinel_pg`, follow [the migration guide](docs/RENAMING.md) **before** starting the new stack.
 
 Keep the old `POSTGRES_PASSWORD` and `MONITOR_ENCRYPTION_KEY` intact. The key is needed to decrypt stored server credentials.
 
