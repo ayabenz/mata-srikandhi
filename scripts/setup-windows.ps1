@@ -39,10 +39,19 @@ Step "Temukan workflow sukses untuk commit ini"
 $sha=(git rev-parse HEAD).Trim();Check "Gagal mendapatkan commit"
 $json=& $gh run list --repo $Repository --workflow build-images.yml --branch main --limit 40 --json databaseId,headSha,conclusion
 Check "Gagal membaca daftar GitHub Actions"
-$runs=@($json | ConvertFrom-Json)
-$matchingRuns=@($runs | Where-Object {$_.headSha -eq $sha -and $_.conclusion -eq "success"} | Select-Object -First 1)
-if($matchingRuns.Count -eq 0){throw "Build main commit $sha belum sukses. Cek https://github.com/$Repository/actions; jalankan lagi setelah workflow sukses."}
-$runId=$matchingRuns[0].databaseId
+# ConvertFrom-Json on Windows PowerShell 5.1 can return the JSON array as
+# one pipeline object. Iterate individual runs explicitly, never a nested array.
+$runList=ConvertFrom-Json -InputObject ($json -join "`n")
+$selectedRun=$null
+foreach($candidate in $runList){
+ if([string]$candidate.headSha -ceq $sha -and [string]$candidate.conclusion -eq "success"){
+  $selectedRun=$candidate
+  break
+ }
+}
+if($null -eq $selectedRun){throw "Build main commit $sha belum sukses. Cek https://github.com/$Repository/actions; jalankan lagi setelah workflow sukses."}
+$runId=[long]$selectedRun.databaseId
+if($runId -le 0){throw "ID workflow tidak valid: $runId"}
 Write-Host "Build terpilih: $runId ($sha)"
 Step "Unduh Windows Collector otomatis"
 $out=Join-Path $root ".trinetra-download"
