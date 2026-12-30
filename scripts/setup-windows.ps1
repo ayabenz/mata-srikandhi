@@ -27,8 +27,10 @@ if(-not $gh){
  $gh=GetGh
  if(-not $gh){throw "Buka PowerShell baru agar gh.exe terdeteksi lalu ulangi setup"}
 }
-& $gh auth status --hostname github.com 2>$null | Out-Null
-if($LASTEXITCODE -ne 0){
+$previousErrorAction=$ErrorActionPreference
+$ErrorActionPreference="Continue"
+try{& $gh auth status --hostname github.com 2>$null | Out-Null;$authCode=$LASTEXITCODE}finally{$ErrorActionPreference=$previousErrorAction}
+if($authCode -ne 0){
  Write-Host "Otorisasi GitHub via browser (satu kali)"
  & $gh auth login --hostname github.com --git-protocol https --web
  Check "Login GitHub CLI gagal"
@@ -38,9 +40,9 @@ $sha=(git rev-parse HEAD).Trim();Check "Gagal mendapatkan commit"
 $json=& $gh run list --repo $Repository --workflow build-images.yml --branch main --limit 40 --json databaseId,headSha,conclusion
 Check "Gagal membaca daftar GitHub Actions"
 $runs=@($json | ConvertFrom-Json)
-$matches=@($runs | Where-Object {$_.headSha -eq $sha -and $_.conclusion -eq "success"} | Select-Object -First 1)
-if($matches.Count -eq 0){throw "Build main commit $sha belum sukses. Cek https://github.com/$Repository/actions; jalankan lagi setelah workflow sukses."}
-$runId=$matches[0].databaseId
+$matchingRuns=@($runs | Where-Object {$_.headSha -eq $sha -and $_.conclusion -eq "success"} | Select-Object -First 1)
+if($matchingRuns.Count -eq 0){throw "Build main commit $sha belum sukses. Cek https://github.com/$Repository/actions; jalankan lagi setelah workflow sukses."}
+$runId=$matchingRuns[0].databaseId
 Write-Host "Build terpilih: $runId ($sha)"
 Step "Unduh Windows Collector otomatis"
 $out=Join-Path $root ".trinetra-download"
