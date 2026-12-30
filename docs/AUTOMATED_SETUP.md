@@ -1,3 +1,9 @@
+## Versi Command Prompt (CMD)
+
+Buka **Command Prompt as Administrator** dari folder repository dan jalankan `setup-windows.cmd DATASCRIP\benny_aziz`. Bila ingin mempertahankan akun Windows Service yang sudah terpasang, jalankan `setup-windows.cmd` tanpa parameter.
+
+File CMD meneruskan pekerjaan ke `scripts/setup-windows.ps1`, sehingga semua tahapan tetap otomatis (Git pull, restart skrip terbaru, GitHub artifact, Docker, dan instalasi Windows Service). PowerShell masih digunakan sebagai mesin otomatisasi di balik file CMD; tidak perlu membuka PowerShell secara manual. Exit code kegagalan diteruskan ke CMD.
+
 # TriNetra Windows Collector — setup otomatis
 
 Jalankan dari PowerShell Administrator: `powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1` (default: **LocalSystem**, tanpa password akun service). Untuk akun domain gunakan parameter `-ServiceAccount "DOMAIN\svc_trinetra"`..
