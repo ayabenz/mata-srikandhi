@@ -63,6 +63,7 @@ sealed class TargetCollector(string store,string server,string host,int port,str
   try {
    await using var sql=new SqlConnection(b.ConnectionString); await sql.OpenAsync(ct);sw.Stop();
    await CollectHealth(sql,sw.Elapsed.TotalMilliseconds,ct);
+   await Safely("requests",()=>CollectActiveRequests(sql,ct),ct);
    await Safely("blocking",()=>CollectBlocking(sql,ct),ct);
    await Safely("jobs",()=>CollectJobs(sql,ct),ct);
   }catch(Exception ex)when(ex is not OperationCanceledException) {
@@ -95,6 +96,57 @@ sealed class TargetCollector(string store,string server,string host,int port,str
   q.Parameters.AddWithValue("lat",(object?)latency??DBNull.Value);q.Parameters.AddWithValue("db",(object?)databases??DBNull.Value);
   q.Parameters.AddWithValue("req",(object?)requests??DBNull.Value);q.Parameters.AddWithValue("blocked",(object?)blocked??DBNull.Value);
   q.Parameters.AddWithValue("err",(object?)error??DBNull.Value);await q.ExecuteNonQueryAsync(ct);
+ }
+ async Task CollectActiveRequests(SqlConnection sql,CancellationToken ct){
+  // Exclude only the collector's own SQL session. Bound output to protect busy servers.
+  await using var query=Query(sql,@"SELECT TOP (200) r.session_id,r.status,r.command,
+    DB_NAME(r.database_id) AS database_name,s.login_name,s.host_name,s.program_name,
+    r.blocking_session_id,r.wait_type,CAST(r.wait_time AS bigint),
+    CAST(r.total_elapsed_time AS bigint),CAST(r.cpu_time AS bigint),
+    LEFT(txt.text,500) AS sql_preview
+    FROM sys.dm_exec_requests r
+    LEFT JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id
+    OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) txt
+    WHERE r.session_id>50 AND r.session_id<>@@SPID
+    ORDER BY r.total_elapsed_time DESC");
+  var rows=new List<(int sid,string status,string? command,string? database,string? login,string? host,string? program,int blocker,string? wait,long waitMs,long elapsed,long cpu,string? preview)>();
+  await using(var reader=await query.ExecuteReaderAsync(ct)){
+   while(await reader.ReadAsync(ct))rows.Add((
+    reader.GetInt32(0),reader.GetString(1),reader.IsDBNull(2)?null:reader.GetString(2),
+    reader.IsDBNull(3)?null:reader.GetString(3),reader.IsDBNull(4)?null:reader.GetString(4),
+    reader.IsDBNull(5)?null:reader.GetString(5),reader.IsDBNull(6)?null:reader.GetString(6),
+    reader.GetInt32(7),reader.IsDBNull(8)?null:reader.GetString(8),
+    reader.GetInt64(9),reader.GetInt64(10),reader.GetInt64(11),
+    reader.IsDBNull(12)?null:reader.GetString(12)));
+  }
+  await using var c=new NpgsqlConnection(store);
+  await c.OpenAsync(ct);
+  await using var transaction=await c.BeginTransactionAsync(ct);
+  // A transaction prevents readers from seeing half-written snapshots.
+  await using(var delete=new NpgsqlCommand("DELETE FROM active_request_current WHERE server_name=@s",c,transaction)){
+   delete.Parameters.AddWithValue("s",server);
+   await delete.ExecuteNonQueryAsync(ct);
+  }
+  var at=DateTime.UtcNow;
+  foreach(var x in rows){
+   await using var cmd=new NpgsqlCommand(@"INSERT INTO active_request_current
+    (server_name,session_id,sampled_at,request_status,command,database_name,login_name,host_name,program_name,blocking_session_id,wait_type,wait_ms,elapsed_ms,cpu_ms,sql_preview)
+    VALUES (@srv,@sid,@at,@st,@cmd,@db,@login,@host,@program,@blocker,@wait,@waitMs,@elapsed,@cpu,@preview)",c,transaction);
+   cmd.Parameters.AddWithValue("srv",server);cmd.Parameters.AddWithValue("sid",x.sid);cmd.Parameters.AddWithValue("at",at);
+   cmd.Parameters.AddWithValue("st",x.status);cmd.Parameters.AddWithValue("cmd",(object?)x.command??DBNull.Value);
+   cmd.Parameters.AddWithValue("db",(object?)x.database??DBNull.Value);cmd.Parameters.AddWithValue("login",(object?)x.login??DBNull.Value);
+   cmd.Parameters.AddWithValue("host",(object?)x.host??DBNull.Value);cmd.Parameters.AddWithValue("program",(object?)x.program??DBNull.Value);
+   cmd.Parameters.AddWithValue("blocker",x.blocker);cmd.Parameters.AddWithValue("wait",(object?)x.wait??DBNull.Value);
+   cmd.Parameters.AddWithValue("waitMs",x.waitMs);cmd.Parameters.AddWithValue("elapsed",x.elapsed);cmd.Parameters.AddWithValue("cpu",x.cpu);
+   cmd.Parameters.AddWithValue("preview",(object?)x.preview??DBNull.Value);
+   await cmd.ExecuteNonQueryAsync(ct);
+  }
+  await using(var state=new NpgsqlCommand(@"INSERT INTO active_request_poll_state(server_name,sampled_at,request_count)
+   VALUES (@srv,@at,@count) ON CONFLICT(server_name) DO UPDATE SET sampled_at=EXCLUDED.sampled_at,request_count=EXCLUDED.request_count",c,transaction)){
+   state.Parameters.AddWithValue("srv",server);state.Parameters.AddWithValue("at",at);state.Parameters.AddWithValue("count",rows.Count);
+   await state.ExecuteNonQueryAsync(ct);
+  }
+  await transaction.CommitAsync(ct);
  }
  async Task CollectBlocking(SqlConnection sql,CancellationToken ct){
   await using var q=Query(sql,@"SELECT r.session_id,r.blocking_session_id,r.wait_type,r.wait_time,r.wait_resource,DB_NAME(r.database_id),s.program_name,s.host_name,s.login_name,txt.text FROM sys.dm_exec_requests r LEFT JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) txt WHERE r.blocking_session_id>0");

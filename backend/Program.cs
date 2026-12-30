@@ -42,6 +42,28 @@ app.MapGet("/api/blocking",async(NpgsqlDataSource db,CancellationToken ct)=>{
  while(await r.ReadAsync(ct))items.Add(new{at=r.GetDateTime(0),server=r.GetString(1),sessionId=r.GetInt32(2),blockerId=r.GetInt32(3),waitType=r.IsDBNull(4)?null:r.GetString(4),waitMs=r.IsDBNull(5)?(long?)null:r.GetInt64(5),resource=r.IsDBNull(6)?null:r.GetString(6),database=r.IsDBNull(7)?null:r.GetString(7),program=r.IsDBNull(8)?null:r.GetString(8),host=r.IsDBNull(9)?null:r.GetString(9),login=r.IsDBNull(10)?null:r.GetString(10),sql=r.IsDBNull(11)?null:r.GetString(11)});
  return Results.Ok(items);
 });
+app.MapGet("/api/active-requests",async (NpgsqlDataSource db,CancellationToken ct)=>{
+ var samples=new List<object>();
+ var requests=new List<object>();
+ await using var c=await db.OpenConnectionAsync(ct);
+ await using(var q=new NpgsqlCommand("SELECT server_name,sampled_at,request_count FROM active_request_poll_state ORDER BY server_name",c))
+ await using(var r=await q.ExecuteReaderAsync(ct)){
+  while(await r.ReadAsync(ct))samples.Add(new {server=r.GetString(0),sampledAt=r.GetDateTime(1),requestCount=r.GetInt32(2)});
+ }
+ await using(var q=new NpgsqlCommand(@"SELECT server_name,session_id,sampled_at,request_status,command,database_name,login_name,host_name,program_name,blocking_session_id,wait_type,wait_ms,elapsed_ms,cpu_ms,sql_preview FROM active_request_current ORDER BY elapsed_ms DESC LIMIT 500",c))
+ await using(var r=await q.ExecuteReaderAsync(ct)){
+  while(await r.ReadAsync(ct))requests.Add(new {
+   server=r.GetString(0),sessionId=r.GetInt32(1),sampledAt=r.GetDateTime(2),
+   status=r.GetString(3),command=r.IsDBNull(4)?null:r.GetString(4),
+   database=r.IsDBNull(5)?null:r.GetString(5),login=r.IsDBNull(6)?null:r.GetString(6),
+   host=r.IsDBNull(7)?null:r.GetString(7),program=r.IsDBNull(8)?null:r.GetString(8),
+   blockerId=r.GetInt32(9),waitType=r.IsDBNull(10)?null:r.GetString(10),
+   waitMs=r.GetInt64(11),elapsedMs=r.GetInt64(12),cpuMs=r.GetInt64(13),
+   sqlPreview=r.IsDBNull(14)?null:r.GetString(14)
+  });
+ }
+ return Results.Ok(new{samples,requests,refreshHintSeconds=3});
+});
 app.MapGet("/api/events",async(NpgsqlDataSource db,CancellationToken ct)=>{
  var items=new List<object>();await using var c=await db.OpenConnectionAsync(ct);
  await using var cmd=new NpgsqlCommand("SELECT created_at,server_name,component,message FROM collector_events ORDER BY created_at DESC LIMIT 50",c);

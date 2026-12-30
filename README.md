@@ -35,6 +35,7 @@ Keep the old `POSTGRES_PASSWORD` and `MONITOR_ENCRYPTION_KEY` intact. The key is
 - Use dedicated least-privilege SQL Server credentials. Test Connection is available on the Servers page.
 - Collector uses read-only SQL Server monitoring queries.
 - Collector polls up to 4 targets concurrently and supports intervals from 5 to 300 seconds.
+- Active Requests shows the latest bounded (200 requests per server) DMV snapshot, refreshed in the UI every 3 seconds. Sampling frequency follows the server polling interval; it is near-real-time, not a continuous SQL Server stream. This feature is independent of SQL Agent permissions. Query previews may contain sensitive SQL.
 - SQL Agent timestamp timezone normalization is not yet complete.
 
 ## API

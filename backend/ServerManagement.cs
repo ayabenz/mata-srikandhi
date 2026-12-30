@@ -17,6 +17,22 @@ public static class ServerManagement {
   await cmd.ExecuteNonQueryAsync();
   await using var upgrade=new NpgsqlCommand("ALTER TABLE monitored_servers ADD COLUMN IF NOT EXISTS auth_type TEXT NOT NULL DEFAULT 'sql'",c);
   await upgrade.ExecuteNonQueryAsync();
+  // Latest active-request snapshot per monitored server. Keep bounded, not historical.
+  await using var requestTables=new NpgsqlCommand(@"
+    CREATE TABLE IF NOT EXISTS active_request_poll_state (
+      server_name TEXT PRIMARY KEY, sampled_at TIMESTAMPTZ NOT NULL, request_count INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS active_request_current (
+      server_name TEXT NOT NULL, session_id INTEGER NOT NULL, sampled_at TIMESTAMPTZ NOT NULL,
+      request_status TEXT NOT NULL, command TEXT, database_name TEXT,
+      login_name TEXT, host_name TEXT, program_name TEXT,
+      blocking_session_id INTEGER NOT NULL, wait_type TEXT,
+      wait_ms BIGINT NOT NULL, elapsed_ms BIGINT NOT NULL, cpu_ms BIGINT NOT NULL,
+      sql_preview TEXT, PRIMARY KEY(server_name,session_id)
+    );
+    CREATE INDEX IF NOT EXISTS ix_active_request_current_server ON active_request_current(server_name);
+  ",c);
+  await requestTables.ExecuteNonQueryAsync();
  }
  static byte[] Key() {
   var raw=Environment.GetEnvironmentVariable("MONITOR_ENCRYPTION_KEY") ?? throw new InvalidOperationException("MONITOR_ENCRYPTION_KEY is required");
