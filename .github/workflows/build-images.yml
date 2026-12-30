@@ -46,7 +46,7 @@ jobs:
         id: metadata
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/mata-srikandhi-${{ matrix.component }}
+          images: ghcr.io/${{ github.repository_owner }}/trinetra-${{ matrix.component }}
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
             type=sha,format=long,enable=${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}

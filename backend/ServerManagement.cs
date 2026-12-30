@@ -52,7 +52,7 @@ public static class ServerManagement {
   var connection=new SqlConnectionStringBuilder {
    DataSource=$"tcp:{target.Host},{target.Port}",InitialCatalog="master",
    UserID=target.Username,Password=password,Encrypt=target.Encrypt,TrustServerCertificate=target.TrustCertificate,
-   ConnectTimeout=5,ApplicationName="MataSrikandhi-ConnectionTest",Pooling=false
+   ConnectTimeout=5,ApplicationName="TriNetra-ConnectionTest",Pooling=false
   };
   var timer=Stopwatch.StartNew();
   try {

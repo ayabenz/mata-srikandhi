@@ -53,7 +53,7 @@ sealed class MonitoringWorker(ILogger<MonitoringWorker> log):BackgroundService {
 }
 sealed class TargetCollector(string store,string server,string host,int port,string username,string password,bool encrypt,bool trust,ILogger log){
  public async Task Run(CancellationToken ct){
-  var b=new SqlConnectionStringBuilder{DataSource=$"tcp:{host},{port}",InitialCatalog="master",UserID=username,Password=password,Encrypt=encrypt,TrustServerCertificate=trust,ConnectTimeout=5,ApplicationName="MataSrikandhi-ReadOnly"};
+  var b=new SqlConnectionStringBuilder{DataSource=$"tcp:{host},{port}",InitialCatalog="master",UserID=username,Password=password,Encrypt=encrypt,TrustServerCertificate=trust,ConnectTimeout=5,ApplicationName="TriNetra-ReadOnly"};
   var sw=Stopwatch.StartNew();
   try {
    await using var sql=new SqlConnection(b.ConnectionString); await sql.OpenAsync(ct);sw.Stop();

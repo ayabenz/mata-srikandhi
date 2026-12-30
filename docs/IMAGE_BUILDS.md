@@ -10,9 +10,9 @@ Workflow: `.github/workflows/build-images.yml`.
 
 Images (linux/amd64):
 
-- `ghcr.io/ayabenz/mata-srikandhi-frontend:latest`
-- `ghcr.io/ayabenz/mata-srikandhi-backend:latest`
-- `ghcr.io/ayabenz/mata-srikandhi-collector:latest`
+- `ghcr.io/ayabenz/trinetra-frontend:latest`
+- `ghcr.io/ayabenz/trinetra-backend:latest`
+- `ghcr.io/ayabenz/trinetra-collector:latest`
 
 Each also receives `sha-<full-commit-sha>`.
 

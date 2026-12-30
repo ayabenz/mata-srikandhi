@@ -1,7 +1,7 @@
 services:
   frontend:
-    image: ghcr.io/ayabenz/mata-srikandhi-frontend:${IMAGE_TAG:-latest}
+    image: ghcr.io/ayabenz/trinetra-frontend:${IMAGE_TAG:-latest}
   backend:
-    image: ghcr.io/ayabenz/mata-srikandhi-backend:${IMAGE_TAG:-latest}
+    image: ghcr.io/ayabenz/trinetra-backend:${IMAGE_TAG:-latest}
   collector:
-    image: ghcr.io/ayabenz/mata-srikandhi-collector:${IMAGE_TAG:-latest}
+    image: ghcr.io/ayabenz/trinetra-collector:${IMAGE_TAG:-latest}

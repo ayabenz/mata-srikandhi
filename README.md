@@ -1,31 +1,37 @@
-# Mata Srikandhi — Multi-server Monitoring
+# TriNetra — Multi-server SQL Server Monitoring
 
 React + TypeScript / ASP.NET Core / .NET Worker / PostgreSQL, running locally with Docker Compose.
 
-## Start
+Repository: https://github.com/ayabenz/trinetra
 
-1. `git pull`
-2. `Copy-Item .env.example .env` (if no existing .env file)
-3. In `.env` configure `POSTGRES_PASSWORD` and `MONITOR_ENCRYPTION_KEY`.
-   Generate a secure key on Windows: `[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))`
-4. `docker compose up -d --build`
-5. Open http://localhost:8080, select **Servers**, and add as many SQL Server connections as needed.
-6. Verify: `docker compose logs --tail=100 collector`.
+## Start using prebuilt GHCR images (no local build)
 
-If you already have an .env file, keep your existing PostgreSQL password to preserve access to the existing volume; add `MONITOR_ENCRYPTION_KEY`. Previous single-target SQLSERVER_* settings are ignored. Add that server through the dashboard. Keep the encryption key backed up securely: losing it makes existing saved SQL Server credentials undecryptable.
+1. Clone `https://github.com/ayabenz/trinetra.git` or update your existing Git remote.
+2. Create `.env` from `.env.example` only if you do not already have one.
+3. Set `POSTGRES_PASSWORD` and `MONITOR_ENCRYPTION_KEY` in `.env`. Generate an encryption key with PowerShell: `[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))`.
+4. Run `docker compose -f compose.yaml -f compose.ghcr.yaml pull`.
+5. Run `docker compose -f compose.yaml -f compose.ghcr.yaml up -d --no-build`.
+6. Open http://localhost:8080 and configure servers in **Servers**.
+
+Images: `ghcr.io/ayabenz/trinetra-frontend`, `ghcr.io/ayabenz/trinetra-backend`, and `ghcr.io/ayabenz/trinetra-collector`.
+
+To build directly from source instead, use `docker compose up -d --build`.
+
+## Existing installations — preserve database history and saved credentials
+
+**Changing the Compose project name changes its default Docker volume names.** TriNetra uses the project name `trinetra`, and by default the PostgreSQL volume `trinetra_sentinel_pg`. To reuse the old Mata Srikandhi data, read [the migration guide](docs/RENAMING.md) **before** launching the newly named stack.
+
+Keep the old `POSTGRES_PASSWORD` and `MONITOR_ENCRYPTION_KEY` intact. The key is needed to decrypt stored server credentials.
 
 ## Security
 
-- The server credentials are encrypted with AES-256-GCM in PostgreSQL using a key supplied via environment variable; passwords are never returned by the server configuration API.
-- Localhost-only dashboard exposure is essential: V0.2 does **not** implement user authentication or authorization. Do not expose port 8080 over a network, internet or reverse proxy without adding authentication.
-- Collector uses SQL Server read-only queries only. Use a dedicated least-privilege SQL login.
-- V0.2 does not perform active connection testing before saving a server. Connectivity appears in the per-server health view after the first poll.
-- SQL Agent date normalization is pending. Avoid trusting cross-server time comparisons.
-- An individual target can be disabled or deleted; collected history remains in storage.
-- If a database was already initialized in V0.1, the new `monitored_servers` table is created by the backend at startup without rebuilding its volume.
-- Collector supports up to 4 concurrent targets in this initial implementation; per-target poll intervals are configurable (5–300 seconds).
-- This is a development preview; Docker build and real SQL Server integration have not yet been verified.
+- SQL Server passwords are encrypted with AES-256-GCM in PostgreSQL; password values are never returned by the server management API.
+- Dashboard access is bound to localhost. Authentication/RBAC are not yet implemented; do not expose port 8080 to the public internet.
+- Use dedicated least-privilege SQL Server credentials. Test Connection is available on the Servers page.
+- Collector uses read-only SQL Server monitoring queries.
+- Collector polls up to 4 targets concurrently and supports intervals from 5 to 300 seconds.
+- SQL Agent timestamp timezone normalization is not yet complete.
 
 ## API
 
-`GET /api/servers`, `POST /api/servers`, `PUT /api/servers/{id}`, `DELETE /api/servers/{id}`, `GET /api/server-health`, plus existing jobs/blocking/history endpoints.
+`GET /api/servers`, `POST /api/servers`, `PUT /api/servers/{id}`, `DELETE /api/servers/{id}`, `POST /api/servers/test`, `GET /api/server-health`, plus job, blocking, and event endpoints.
